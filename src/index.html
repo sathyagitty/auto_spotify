@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Auto Spotify</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body data-level="focus">
+    <main>
+      <header class="glass">
+        <svg width="26" height="26" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" class="logo" aria-hidden="true"><circle cx="13" cy="13" r="11"></circle><path d="M7 14h2.5l2-5 3 9 2-4H19"></path></svg>
+        <span class="title">Auto Spotify</span>
+        <button class="icon-btn" data-view="settings" aria-label="Settings">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"></path></svg>
+        </button>
+      </header>
+
+      <nav class="tabs">
+        <button class="tab active" data-view="home">Home</button>
+        <button class="tab" data-view="pairs">Pairs</button>
+        <button class="tab" id="tab-windows" data-view="windows">Windows</button>
+      </nav>
+
+      <div class="view" id="view-home">
+        <canvas id="orb" width="220" height="220"></canvas>
+        <h1 id="level">-</h1>
+        <div class="tile">
+          <div class="row"><span class="muted">Pace score</span><span id="score">0</span></div>
+          <div class="bar"><div id="fill"></div></div>
+        </div>
+        <footer>
+          <span id="auth-text">Spotify</span>
+          <button id="auth-btn" class="pill">Log in</button>
+          <button id="pause-btn" class="pill">Pause</button>
+        </footer>
+      </div>
+
+      <div class="view" id="view-pairs" hidden>
+        <section id="pairs-section" class="glass">
+          <div class="row head">
+            <span>App pairs</span>
+            <label class="switch-label">On <input id="use-pairs" class="switch" type="checkbox" /></label>
+          </div>
+          <div class="body">
+            <ul id="pairs" class="pairs"></ul>
+            <button class="pill accent" id="sheet-open">+ Add pair</button>
+          </div>
+        </section>
+      </div>
+
+      <div class="view" id="view-windows" hidden>
+        <section id="desktops-section" class="glass" hidden>
+          <div class="row head">
+            <span>Desktops</span>
+            <label class="switch-label">On <input id="use-desktops" class="switch" type="checkbox" /></label>
+          </div>
+          <div class="body">
+            <p class="hint">Pick music per workspace. A desktop rule beats app pairs and pace.</p>
+            <div id="desktops"></div>
+          </div>
+        </section>
+      </div>
+
+      <div class="view" id="view-settings" hidden>
+        <div class="row head">
+          <button class="icon-btn" data-view="home" aria-label="Back">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"></path></svg>
+          </button>
+          <span class="title">Settings</span>
+        </div>
+
+        <section id="setup" class="glass">
+          <div class="row head"><span>Spotify</span></div>
+          <div id="cid-line" class="row">
+            <span>Spotify Client ID: connected ✓</span>
+            <button id="cid-change" class="pill">Change</button>
+          </div>
+          <div id="cid-edit">
+            <label>Client ID <input id="client-id" type="password" autocomplete="off" placeholder="Spotify Client ID" /></label>
+            <div class="row"><button id="cid-save" class="pill accent">Save</button> <button id="cid-cancel" class="pill">Cancel</button></div>
+            <p id="cid-hint" class="hint">Create an app at developer.spotify.com/dashboard, set Redirect URI to http://127.0.0.1/callback, tick Web API, paste its Client ID.</p>
+          </div>
+        </section>
+
+        <section class="glass">
+          <div class="row head">
+            <span>Pace</span>
+            <label class="switch-label">On <input id="use-pace" class="switch" type="checkbox" /></label>
+          </div>
+          <label>Sensitivity <output id="sens-val">1.0</output>
+            <input id="sens" type="range" min="0.1" max="10" step="0.1" value="1" />
+          </label>
+          <label>Switch sensitivity <output id="switch-sens-val">1.0</output>
+            <input id="switch-sens" type="range" min="0.5" max="3" step="0.1" value="1" />
+          </label>
+          <p class="hint">Higher = fewer quick window switches needed for Power</p>
+        </section>
+
+        <section id="pace-section" class="glass">
+          <div class="row head"><span>Playlists</span></div>
+          <div class="body">
+            <div class="card focus">
+              <label>Focus <select id="map-focus"></select></label>
+              <label class="query">Search <input id="query-focus" type="text" placeholder="auto lofi search" /></label>
+            </div>
+            <div class="card power">
+              <label>Power mode <select id="map-power"></select></label>
+              <label class="query">Search <input id="query-power" type="text" placeholder="auto lofi search" /></label>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <div id="sheet" class="overlay" hidden>
+      <div class="sheet glass">
+        <div class="row head">
+          <span>Add pair</span>
+          <button class="icon-btn" id="sheet-close" aria-label="Close">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+          </button>
+        </div>
+        <div class="row">
+          <input id="app-filter" type="text" placeholder="Filter apps" />
+          <button id="apps-refresh" class="pill">Refresh list</button>
+        </div>
+        <select id="apps" class="apps" multiple size="8"></select>
+        <label>Target <select id="pair-target"></select></label>
+        <div class="row"><span id="apps-count" class="muted"></span><button id="pair-add" class="pill accent">Add</button></div>
+      </div>
+    </div>
+
+    <p id="status" class="status"></p>
+
+    <script src="orb.js"></script>
+    <script src="main.js"></script>
+  </body>
+</html>

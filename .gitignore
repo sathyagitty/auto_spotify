@@ -1,0 +1,6 @@
+node_modules/
+src-tauri/target/
+do-after-restart.md
+resume-session.sh
+for-prompt.md
+.orchestra/
