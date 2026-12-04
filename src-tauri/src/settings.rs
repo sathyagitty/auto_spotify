@@ -82,6 +82,10 @@ fn de_pairs<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Pair>, D::Erro
         .filter_map(|v| serde_json::from_value::<Pair>(v).ok())
         .filter_map(|mut p| {
             p.apps = normalize_apps(&p.apps);
+            p.name = p.name.trim().to_string();
+            if p.name.is_empty() {
+                p.name = p.apps.first().cloned().unwrap_or_default();
+            }
             (!p.apps.is_empty()).then_some(p)
         })
         .collect())
@@ -136,6 +140,8 @@ pub struct Settings {
     pub use_pairs: bool,
     #[serde(default = "default_true", deserialize_with = "de_flag")]
     pub use_desktops: bool,
+    #[serde(default = "default_true", deserialize_with = "de_flag")]
+    pub on_top: bool,
 }
 
 impl Default for Settings {
@@ -150,6 +156,7 @@ impl Default for Settings {
             use_pace: true,
             use_pairs: true,
             use_desktops: true,
+            on_top: true,
         }
     }
 }
@@ -342,14 +349,24 @@ mod tests {
         let dir = temp_dir("pairs");
         let path = dir.join("settings.json");
         let pairs = vec![
-            Pair { apps: vec!["code".into(), "firefox".into()], target: Target::Focus },
-            Pair { apps: vec!["game".into()], target: Target::Playlist("pl1".into()) },
+            Pair { name: "Work".into(), apps: vec!["code".into(), "firefox".into()], target: Target::Focus },
+            Pair { name: "game".into(), apps: vec!["game".into()], target: Target::Playlist("pl1".into()) },
         ];
         save(&path, &Settings { pairs: pairs.clone(), ..Settings::default() }).unwrap();
         assert_eq!(load(&path).pairs, pairs);
         let old: Settings = serde_json::from_str(r#"{"focus":"x","sensitivity":2.0}"#).unwrap();
         assert!(old.pairs.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn old_pair_without_name_gets_first_app() {
+        let s: Settings = serde_json::from_str(
+            r#"{"pairs":[{"apps":[" Code ","x"],"target":{"kind":"focus"}},{"name":" Mine ","apps":["a"],"target":{"kind":"power"}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(s.pairs[0].name, "Code");
+        assert_eq!(s.pairs[1].name, "Mine");
     }
 
     #[test]

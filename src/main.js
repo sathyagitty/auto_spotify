@@ -15,8 +15,8 @@ let pairText = "";
 let appNames = [];
 let desktop = null;
 let desktopRules = [];
-let ruleActive = false;
 const picked = new Set();
+let pairKind = "focus";
 
 function renderStatus() {
   $("status").textContent = statusMsg || inputNotice || "";
@@ -33,26 +33,53 @@ function renderPaused(paused) {
 
 function renderAuth(value) {
   loggedIn = value;
-  $("auth-text").textContent = value ? "Spotify: connected" : "Spotify: not connected";
-  $("auth-btn").textContent = value ? "Log out" : "Log in";
+  $("auth-text").textContent = value ? "Spotify connected" : "Spotify not connected";
+  $("auth-dot").classList.toggle("on", value);
+  $("auth-btn").hidden = value;
+  $("pause-btn").hidden = !value;
+  $("cid-mask").hidden = !value || !clientIdHint;
+  $("set-auth-text").textContent = value ? "Logged in" : "Not connected";
+  $("set-dot").classList.toggle("on", value);
+  $("set-auth-btn").textContent = value ? "Log out" : "Log in";
   renderClientId(hasClientId);
 }
 
 function renderClientId(has) {
   hasClientId = has;
   $("auth-btn").disabled = !has && !loggedIn;
+  $("set-auth-btn").disabled = !has && !loggedIn;
   $("cid-hint").classList.toggle("missing", !has);
 }
 
-let cidHint = null;
+let clientIdHint = "";
+
+function renderClientIdHint(hint) {
+  clientIdHint = hint || "";
+  $("cid-mask").textContent = clientIdHint ? "Client ID " + clientIdHint : "";
+  $("cid-mask").hidden = !loggedIn || !clientIdHint;
+  $("set-cid-mask").textContent = clientIdHint ? clientIdHint.replace("...", "\u2022".repeat(8)) : "Not set";
+}
+
+function setSlider(el, value) {
+  el.value = value;
+  el.style.setProperty("--p", ((el.value - el.min) / (el.max - el.min)) * 100 + "%");
+  $(el.id + "-val").textContent = Number(el.value).toFixed(1);
+}
+
+function renderNowPlaying(name) {
+  $("now-playing").textContent = name || "—";
+}
+
+const viaLabels = { pace: "via pace", pair: "via app pair", desktop: "via desktop" };
+
 let cidEditing = false;
 
 function renderCid() {
-  const line = !!cidHint && !cidEditing;
+  const line = !!hasClientId && !cidEditing;
   $("cid-line").hidden = !line;
   $("cid-edit").hidden = line;
-  $("cid-cancel").hidden = !cidHint;
-  $("cid-hint").hidden = !!cidHint;
+  $("cid-cancel").hidden = !hasClientId;
+  $("cid-hint").hidden = !!hasClientId;
   $("client-id").value = "";
 }
 
@@ -81,17 +108,19 @@ async function loadPlaylists(selected) {
       sel.add(new Option(selected[level], selected[level]));
     }
     sel.value = selected[level] || "";
+    sel.hidden = !sel.value;
   }
-  fillTargets();
+  fillPlaylistSelect();
   renderPairs();
   renderDesktops();
 }
 
-function fillTargets() {
-  const sel = $("pair-target");
+function fillPlaylistSelect() {
+  const sel = $("pair-playlist");
   const prev = sel.value;
-  fillTargetOptions(sel);
+  sel.replaceChildren(...playlists.map((p) => new Option(p.name, p.id)));
   if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
+  updateSave();
 }
 
 function fillTargetOptions(sel, first) {
@@ -109,40 +138,76 @@ function parseTarget(v) {
   return v.startsWith("playlist:") ? { kind: "playlist", id: v.slice(9) } : { kind: v };
 }
 
-function renderDesktops() {
-  $("exp-chip").hidden = $("exp-hint").hidden = !navigator.userAgent.includes("Mac");
-  $("desktops-section").hidden = !desktop;
-  $("tab-windows").hidden = !desktop;
-  if (!desktop && !$("view-windows").hidden) showView("home");
-  const box = $("desktops");
-  box.replaceChildren();
-  if (!desktop) return;
-  const n = Math.max(desktop.count, desktopRules.length);
-  for (let i = 0; i < n; i++) {
-    const row = document.createElement("label");
-    row.className = "desktop-row";
-    const here = i === desktop.current;
-    row.classList.toggle("current", here);
-    const name = document.createElement("span");
-    name.textContent = "Desktop " + (i + 1) + (here ? " ● here" + (ruleActive ? " (active)" : "") : "");
-    const sel = document.createElement("select");
-    fillTargetOptions(sel, new Option("(no rule)", ""));
-    const v = targetValue(desktopRules[i]);
-    if (v && ![...sel.options].some((o) => o.value === v)) sel.add(new Option(desktopRules[i].id, v));
-    sel.value = v;
-    sel.addEventListener("change", () =>
-      invoke("set_desktop_rule", { index: i, target: parseTarget(sel.value) })
-        .then((list) => { desktopRules = list; renderDesktops(); })
-        .catch((e) => { setStatus(String(e)); renderDesktops(); })
-    );
-    row.append(name, sel);
-    box.append(row);
-  }
+function desktopRuleSelect(i) {
+  const sel = document.createElement("select");
+  sel.className = "full";
+  sel.setAttribute("aria-label", "Music for Desktop " + (i + 1));
+  sel.add(new Option("Power", "power"));
+  sel.add(new Option("Focus", "focus"));
+  for (const p of playlists) sel.add(new Option(p.name, "playlist:" + p.id));
+  sel.add(new Option("(no rule)", ""));
+  const rule = desktopRules[i] || null;
+  const v = targetValue(rule);
+  if (![...sel.options].some((o) => o.value === v)) sel.add(new Option(targetLabel(rule), v));
+  sel.value = v;
+  sel.addEventListener("change", () =>
+    invoke("set_desktop_rule", { index: i, target: parseTarget(sel.value) })
+      .then((rules) => { desktopRules = rules; renderDesktops(); })
+      .catch((e) => { sel.value = v; setStatus(String(e)); })
+  );
+  return sel;
 }
 
-function setDesktop(d, active) {
+function renderDesktopCards() {
+  const row = $("desktop-row");
+  const left = row.scrollLeft;
+  row.replaceChildren();
+  for (let i = 0; i < desktop.count; i++) {
+    const here = i === desktop.current;
+    const card = document.createElement("div");
+    card.className = "card desk" + (here ? " here" : "");
+    const head = document.createElement("div");
+    head.className = "desk-head";
+    head.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M8 20h8M12 16v4"></path></svg>';
+    const name = document.createElement("span");
+    name.className = "desk-name";
+    name.textContent = "Desktop " + (i + 1);
+    head.append(name);
+    if (here) {
+      const chip = document.createElement("span");
+      chip.className = "chip green";
+      chip.textContent = "You are here";
+      head.append(chip);
+    }
+    const thumb = document.createElement("div");
+    thumb.className = "desk-thumb";
+    thumb.textContent = here ? "Current desktop" : "Desktop " + (i + 1);
+    const plays = document.createElement("span");
+    plays.className = "muted";
+    plays.textContent = "Plays";
+    card.append(head, thumb, plays, desktopRuleSelect(i));
+    row.append(card);
+  }
+  row.scrollLeft = left;
+}
+
+function renderDesktops() {
+  $("exp-chip").hidden = $("exp-hint").hidden = !navigator.userAgent.includes("Mac");
+  $("tab-windows").hidden = !desktop;
+  $("desktops-section").hidden = !desktop;
+  if (!desktop) {
+    if (!$("view-windows").hidden) showView("home");
+    return;
+  }
+  renderDesktopCards();
+}
+
+function renderSource(source) {
+  for (const c of document.querySelectorAll(".who .chip")) c.classList.toggle("dim", c.dataset.source !== source);
+}
+
+function setDesktop(d) {
   desktop = d && d.current != null && d.count != null ? { current: d.current, count: d.count } : null;
-  ruleActive = !!active && !!desktop;
   renderDesktops();
 }
 
@@ -165,6 +230,28 @@ function pairLabel(p) {
   return p.apps.join(" + ") + " → " + targetLabel(p.target);
 }
 
+function appInitials(name) {
+  return name.slice(0, 2).replace(/^./, (c) => c.toUpperCase());
+}
+
+function targetChip(p, index) {
+  const wrap = document.createElement("label");
+  wrap.className = "chip chip-select " + (p.target.kind === "power" ? "amber" : p.target.kind === "focus" ? "green" : "");
+  const text = document.createElement("span");
+  text.textContent = (p.target.kind === "playlist" ? targetLabel(p.target) : p.target.kind === "power" ? "Power" : "Focus") + " \u2304";
+  const sel = document.createElement("select");
+  sel.setAttribute("aria-label", "Music for " + (p.name || "pair"));
+  fillTargetOptions(sel);
+  const v = targetValue(p.target);
+  if (![...sel.options].some((o) => o.value === v)) sel.add(new Option(targetLabel(p.target), v));
+  sel.value = v;
+  sel.addEventListener("change", () =>
+    invoke("set_pair_target", { index, target: parseTarget(sel.value) }).then(setPairs).catch((e) => { sel.value = v; setStatus(String(e)); })
+  );
+  wrap.append(text, sel);
+  return wrap;
+}
+
 function renderPairs() {
   const list = $("pairs");
   list.replaceChildren();
@@ -177,15 +264,43 @@ function renderPairs() {
   }
   pairs.forEach((p, index) => {
     const li = document.createElement("li");
-    const text = document.createElement("span");
-    text.textContent = pairLabel(p) + (samePair(p, activePair) ? " ● playing" : "");
-    const btn = document.createElement("button");
-    btn.textContent = "Remove";
-    btn.addEventListener("click", () =>
+    const active = samePair(p, activePair);
+    li.classList.toggle("active", active);
+    const head = document.createElement("div");
+    head.className = "pair-head";
+    const name = document.createElement("span");
+    name.className = "pair-name";
+    name.textContent = p.name || p.apps.join(" + ");
+    head.append(name);
+    if (active) {
+      const chip = document.createElement("span");
+      chip.className = "chip green";
+      chip.textContent = "Active";
+      head.append(chip);
+    }
+    const rm = document.createElement("button");
+    rm.className = "x-btn";
+    rm.textContent = "\u00d7";
+    rm.setAttribute("aria-label", "Remove pair");
+    rm.addEventListener("click", () =>
       invoke("remove_pair", { index }).then(setPairs).catch((e) => setStatus(String(e)))
     );
-    li.classList.toggle("active", samePair(p, activePair));
-    li.append(text, btn);
+    head.append(targetChip(p, index), rm);
+    const apps = document.createElement("div");
+    apps.className = "app-tiles";
+    for (const a of p.apps) {
+      const t = document.createElement("div");
+      t.className = "app-tile";
+      const ab = document.createElement("span");
+      ab.className = "app-ab";
+      ab.textContent = appInitials(a);
+      const nm = document.createElement("span");
+      nm.className = "app-name";
+      nm.textContent = a;
+      t.append(ab, nm);
+      apps.append(t);
+    }
+    li.append(head, apps);
     list.append(li);
   });
 }
@@ -218,13 +333,29 @@ function filterApps() {
   $("apps").replaceChildren(
     ...appNames
       .filter((n) => n.toLowerCase().includes(q))
-      .map((n) => new Option(n, n, false, picked.has(n)))
+      .map((n) => {
+        const li = document.createElement("li");
+        const label = document.createElement("label");
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.className = "check";
+        box.checked = picked.has(n);
+        box.addEventListener("change", () => {
+          if (box.checked) picked.add(n);
+          else picked.delete(n);
+          updateSave();
+        });
+        label.append(box, n);
+        li.append(label);
+        return li;
+      })
   );
-  renderPicked();
+  updateSave();
 }
 
-function renderPicked() {
-  $("apps-count").textContent = picked.size ? picked.size + " selected" : "";
+function updateSave() {
+  const needsList = pairKind === "playlist" && !$("pair-playlist").value;
+  $("pair-add").disabled = !$("pair-name").value.trim() || !picked.size || needsList;
 }
 
 function currentMapping() {
@@ -240,18 +371,18 @@ async function init() {
   renderPaused(s.paused);
   hasClientId = s.has_client_id;
   renderAuth(s.logged_in);
-  cidHint = s.has_client_id;
+  renderClientIdHint(s.client_id_hint);
+  renderNowPlaying(s.now_playing);
   cidEditing = false;
   renderCid();
   renderFeatures(s.features);
-  $("sens").value = s.sensitivity;
-  $("sens-val").textContent = Number(s.sensitivity).toFixed(1);
-  $("switch-sens").value = s.switch_sensitivity;
-  $("switch-sens-val").textContent = Number(s.switch_sensitivity).toFixed(1);
+  $("on-top").checked = s.on_top;
+  setSlider($("sens"), s.sensitivity);
+  setSlider($("switch-sens"), s.switch_sensitivity);
   for (const level of levels) $("query-" + level).value = s[level + "_query"];
   pairs = s.pairs || [];
   desktopRules = s.desktops || [];
-  setDesktop(s.desktop, s.rule_active);
+  setDesktop(s.desktop);
   await loadPlaylists(s);
   setActivePair(s.active_pair);
   await loadApps();
@@ -259,29 +390,40 @@ async function init() {
 
 function showView(name) {
   $("sheet").hidden = true;
+  $("chrome").hidden = name === "settings";
   for (const v of document.querySelectorAll(".view")) v.hidden = v.id !== "view-" + name;
   for (const b of document.querySelectorAll(".tab")) b.classList.toggle("active", b.dataset.view === name);
 }
 for (const b of document.querySelectorAll("[data-view]")) b.addEventListener("click", () => showView(b.dataset.view));
-$("sheet-open").addEventListener("click", () => { $("sheet").hidden = false; });
+$("sheet-open").addEventListener("click", () => { $("sheet").hidden = false; loadApps(); });
+$("desk-next").addEventListener("click", () => {
+  const row = $("desktop-row");
+  const next = [...row.children].find((c) => c.offsetLeft > row.scrollLeft + row.offsetLeft + 5);
+  if (next) row.scrollTo({ left: next.offsetLeft - row.offsetLeft, behavior: "smooth" });
+});
 $("sheet-close").addEventListener("click", () => { $("sheet").hidden = true; });
 
 $("app-filter").addEventListener("input", filterApps);
-$("apps").addEventListener("change", () => {
-  for (const o of $("apps").options) {
-    if (o.selected) picked.add(o.value);
-    else picked.delete(o.value);
-  }
-  renderPicked();
-});
+$("pair-name").addEventListener("input", updateSave);
+$("pair-playlist").addEventListener("change", updateSave);
+for (const b of document.querySelectorAll("#pair-kind button")) {
+  b.addEventListener("click", () => {
+    pairKind = b.dataset.kind;
+    for (const x of document.querySelectorAll("#pair-kind button")) x.classList.toggle("active", x === b);
+    $("pair-playlist").hidden = pairKind !== "playlist";
+    updateSave();
+  });
+}
 $("apps-refresh").addEventListener("click", loadApps);
 $("pair-add").addEventListener("click", async () => {
   const apps = [...picked];
-  const v = $("pair-target").value;
-  const target = parseTarget(v);
+  const name = $("pair-name").value.trim();
+  const target = parseTarget(pairKind === "playlist" ? "playlist:" + $("pair-playlist").value : pairKind);
   try {
-    setPairs(await invoke("add_pair", { apps, target }));
+    setPairs(await invoke("add_pair", { name, apps, target }));
     picked.clear();
+    $("pair-name").value = "";
+    $("app-filter").value = "";
     filterApps();
     $("sheet").hidden = true;
   } catch (e) {
@@ -293,6 +435,13 @@ for (const level of levels) {
   $("map-" + level).addEventListener("change", (e) =>
     invoke("set_mapping", { level, playlistId: e.target.value || null }).catch((err) => setStatus(String(err)))
   );
+}
+
+for (const b of document.querySelectorAll(".pick")) {
+  b.addEventListener("click", () => {
+    const sel = $("map-" + b.dataset.level);
+    sel.hidden = !sel.hidden;
+  });
 }
 
 for (const level of levels) {
@@ -316,6 +465,13 @@ for (const name of ["pace", "pairs", "desktops"]) {
   });
 }
 
+$("on-top").addEventListener("change", (e) =>
+  invoke("set_on_top", { on: e.target.checked }).catch((err) => {
+    e.target.checked = !e.target.checked;
+    setStatus(String(err));
+  })
+);
+
 $("cid-change").addEventListener("click", () => {
   cidEditing = true;
   renderCid();
@@ -328,7 +484,8 @@ $("cid-cancel").addEventListener("click", () => {
 $("cid-save").addEventListener("click", async () => {
   try {
     renderClientId(await invoke("set_client_id", { value: $("client-id").value }));
-    cidHint = (await invoke("get_state")).has_client_id;
+    const st = await invoke("get_state");
+    renderClientIdHint(st.client_id_hint);
     cidEditing = false;
     renderCid();
     setStatus("");
@@ -337,18 +494,27 @@ $("cid-save").addEventListener("click", async () => {
   }
 });
 
-$("switch-sens").addEventListener("input", (e) => {
-  $("switch-sens-val").textContent = Number(e.target.value).toFixed(1);
-});
+$("switch-sens").addEventListener("input", (e) => setSlider(e.target, e.target.value));
 $("switch-sens").addEventListener("change", (e) =>
   invoke("set_switch_sensitivity", { value: Number(e.target.value) }).catch((err) => setStatus(String(err)))
 );
-$("sens").addEventListener("input", (e) => {
-  $("sens-val").textContent = Number(e.target.value).toFixed(1);
-});
+$("sens").addEventListener("input", (e) => setSlider(e.target, e.target.value));
 $("sens").addEventListener("change", (e) =>
   invoke("set_sensitivity", { value: Number(e.target.value) }).catch((err) => setStatus(String(err)))
 );
+
+$("set-auth-btn").addEventListener("click", async () => {
+  const btn = $("set-auth-btn");
+  btn.disabled = true;
+  try {
+    await invoke(loggedIn ? "logout" : "login");
+    setStatus("");
+  } catch (e) {
+    setStatus(String(e));
+  } finally {
+    btn.disabled = !hasClientId && !loggedIn;
+  }
+});
 
 $("pause-btn").addEventListener("click", () =>
   invoke("set_paused", { paused: $("pause-btn").textContent === "Pause" })
@@ -358,8 +524,7 @@ $("auth-btn").addEventListener("click", async () => {
   const btn = $("auth-btn");
   btn.disabled = true;
   try {
-    if (loggedIn) await invoke("logout");
-    else await invoke("login");
+    await invoke("login");
     setStatus("");
   } catch (e) {
     setStatus(String(e));
@@ -370,12 +535,24 @@ $("auth-btn").addEventListener("click", async () => {
 
 listen("pace", ({ payload }) => {
   $("score").textContent = Math.round(payload.score);
-  $("fill").style.width = Math.min(100, payload.score) + "%";
-  document.body.dataset.level = payload.paused ? "paused" : payload.level;
+  document.body.dataset.level = payload.paused ? "paused" : payload.neutral ? "neutral" : payload.level;
   $("level").textContent = payload.paused ? "Paused" : levelLabels[payload.level] || payload.level;
+  renderSource(payload.source);
+  const via = payload.paused ? null : viaLabels[payload.source];
+  $("via").hidden = !via;
+  $("via").textContent = via || "";
+  $("via").className = "chip " + (payload.level === "power" ? "amber" : "green");
+  $("next-at").textContent = payload.next_level && payload.next_threshold != null
+    ? `${levelLabels[payload.next_level] || payload.next_level} at ${Math.round(payload.next_threshold)}`
+    : "\u00a0";
+  const left = payload.hold_left, total = payload.hold_total;
+  const pending = left != null && total > 0;
+  $("hold").textContent = pending ? `${Math.round(left)} s` : "—";
+  $("fill").style.width = pending ? Math.max(0, Math.min(100, ((total - left) / total) * 100)) + "%" : "0%";
 });
+listen("now_playing", ({ payload }) => renderNowPlaying(payload.name));
 listen("pair", ({ payload }) => setActivePair(payload));
-listen("desktop", ({ payload }) => setDesktop(payload, payload.rule_active));
+listen("desktop", ({ payload }) => setDesktop(payload));
 listen("paused", ({ payload }) => renderPaused(payload));
 listen("status", ({ payload }) => setStatus(payload));
 listen("auth", async ({ payload }) => {

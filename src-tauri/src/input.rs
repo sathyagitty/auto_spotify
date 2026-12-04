@@ -1,4 +1,5 @@
 //! Global input capture. Counts events only; key/button values are never stored.
+#[cfg(not(target_os = "macos"))]
 use rdev::{EventType, Key, listen};
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -82,13 +83,19 @@ pub fn start(counters: Arc<Counters>) -> Result<Option<String>, String> {
         }
     }
     #[cfg(target_os = "macos")]
-    if !macos_accessibility_client::accessibility::application_is_trusted_with_prompt() {
-        return Err(
-            "Accessibility permission missing: grant Accessibility access to this app in System Settings > Privacy & Security, then restart it".into(),
-        );
+    {
+        const MISSING: &str = "Accessibility permission missing: grant Accessibility access to this app in System Settings > Privacy & Security, then restart it";
+        if !macos_accessibility_client::accessibility::application_is_trusted_with_prompt() {
+            return Err(MISSING.into());
+        }
+        start_macos_tap(counters).map_err(|()| MISSING.to_string())?;
+        Ok(None)
     }
-    start_rdev(counters);
-    Ok(None)
+    #[cfg(not(target_os = "macos"))]
+    {
+        start_rdev(counters);
+        Ok(None)
+    }
 }
 
 /// What one evdev event means for the counters. Key codes are never kept.
@@ -214,6 +221,7 @@ fn start_evdev(counters: Arc<Counters>) -> Result<Option<String>, String> {
     })
 }
 
+#[cfg(not(target_os = "macos"))]
 fn rdev_switch_key(k: Key) -> Option<SwitchKey> {
     match k {
         Key::Alt => Some(SwitchKey::Alt(false)),
@@ -225,6 +233,7 @@ fn rdev_switch_key(k: Key) -> Option<SwitchKey> {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 fn start_rdev(counters: Arc<Counters>) {
     std::thread::spawn(move || {
         let mut last: Option<(f64, f64)> = None;
@@ -258,6 +267,139 @@ fn start_rdev(counters: Arc<Counters>) {
             eprintln!("input capture stopped: {e:?}");
         }
     });
+}
+
+/// macOS virtual keycodes (kVK_*) for the switch-relevant keys. Never maps characters.
+#[cfg(target_os = "macos")]
+fn mac_switch_key(keycode: i64) -> Option<SwitchKey> {
+    match keycode {
+        58 => Some(SwitchKey::Alt(false)),
+        61 => Some(SwitchKey::Alt(true)),
+        55 => Some(SwitchKey::Meta(false)),
+        54 => Some(SwitchKey::Meta(true)),
+        48 => Some(SwitchKey::Tab),
+        _ => None,
+    }
+}
+
+/// For a FlagsChanged event on a modifier key: is it now pressed? Uses CGEventFlags bits.
+#[cfg(target_os = "macos")]
+fn mac_modifier_down(key: SwitchKey, flags: u64) -> bool {
+    const ALTERNATE: u64 = 0x0008_0000;
+    const COMMAND: u64 = 0x0010_0000;
+    match key {
+        SwitchKey::Alt(_) => flags & ALTERNATE != 0,
+        SwitchKey::Meta(_) => flags & COMMAND != 0,
+        SwitchKey::Tab => false,
+    }
+}
+
+/// Listen-only CGEventTap. Unlike rdev it never converts keys to strings, which
+/// macOS requires to happen on the main queue. Err(()) if the tap can't be created.
+#[cfg(target_os = "macos")]
+fn start_macos_tap(counters: Arc<Counters>) -> Result<(), ()> {
+    use core_foundation::runloop::{CFRunLoop, kCFRunLoopCommonModes};
+    use core_graphics::event::{
+        CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType,
+        CallbackResult, EventField,
+    };
+    use core_foundation::base::TCFType;
+    use core_foundation::mach_port::CFMachPortRef;
+    use std::sync::atomic::AtomicUsize;
+    unsafe extern "C" {
+        // core-graphics 0.25 only exposes this through CGEventTap::enable (needs the tap itself).
+        fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let port = Arc::new(AtomicUsize::new(0));
+        let cb_port = Arc::clone(&port);
+        let state = Mutex::new((None::<(f64, f64)>, SwitchTracker::default()));
+        let tap = CGEventTap::new(
+            CGEventTapLocation::HID,
+            CGEventTapPlacement::HeadInsertEventTap,
+            CGEventTapOptions::ListenOnly,
+            vec![
+                CGEventType::MouseMoved,
+                CGEventType::LeftMouseDragged,
+                CGEventType::RightMouseDragged,
+                CGEventType::OtherMouseDragged,
+                CGEventType::LeftMouseDown,
+                CGEventType::RightMouseDown,
+                CGEventType::OtherMouseDown,
+                CGEventType::KeyDown,
+                CGEventType::KeyUp,
+                CGEventType::FlagsChanged,
+            ],
+            move |_, ty, ev| {
+                let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+                let (last, tracker) = &mut *st;
+                let keycode = || ev.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE);
+                match ty {
+                    CGEventType::KeyDown => {
+                        counters.keys.fetch_add(1, Ordering::Relaxed);
+                        if let Some(k) = mac_switch_key(keycode()) {
+                            if tracker.key(k, true) {
+                                counters.switches.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+                    }
+                    CGEventType::KeyUp => {
+                        if let Some(k) = mac_switch_key(keycode()) {
+                            tracker.key(k, false);
+                        }
+                    }
+                    CGEventType::FlagsChanged => {
+                        if let Some(k) = mac_switch_key(keycode()) {
+                            let down = mac_modifier_down(k, ev.get_flags().bits());
+                            if down {
+                                counters.keys.fetch_add(1, Ordering::Relaxed);
+                            }
+                            tracker.key(k, down);
+                        }
+                    }
+                    CGEventType::LeftMouseDown
+                    | CGEventType::RightMouseDown
+                    | CGEventType::OtherMouseDown => {
+                        counters.clicks.fetch_add(1, Ordering::Relaxed);
+                    }
+                    CGEventType::MouseMoved
+                    | CGEventType::LeftMouseDragged
+                    | CGEventType::RightMouseDragged
+                    | CGEventType::OtherMouseDragged => {
+                        let p = ev.location();
+                        if let Some((px, py)) = *last {
+                            counters.add_mouse(((p.x - px).powi(2) + (p.y - py).powi(2)).sqrt());
+                        }
+                        *last = Some((p.x, p.y));
+                    }
+                    CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput => {
+                        let p = cb_port.load(Ordering::Acquire) as CFMachPortRef;
+                        if !p.is_null() {
+                            unsafe { CGEventTapEnable(p, true) };
+                        }
+                    }
+                    _ => {}
+                }
+                CallbackResult::Keep
+            },
+        );
+        let Ok(tap) = tap else {
+            let _ = tx.send(Err(()));
+            return;
+        };
+        let Ok(source) = tap.mach_port().create_runloop_source(0) else {
+            let _ = tx.send(Err(()));
+            return;
+        };
+        CFRunLoop::get_current().add_source(&source, unsafe { kCFRunLoopCommonModes });
+        port.store(tap.mach_port().as_concrete_TypeRef() as usize, Ordering::Release);
+        tap.enable();
+        let _ = tx.send(Ok(()));
+        CFRunLoop::run_current();
+        eprintln!("input capture stopped");
+    });
+    rx.recv().unwrap_or(Err(()))
 }
 
 #[cfg(test)]
@@ -303,6 +445,21 @@ mod tests {
         assert!(is_wayland(Some("tty"), Some("wayland-0")));
         assert!(!is_wayland(None, Some("")));
         assert!(!is_wayland(None, None));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_keycode_and_flag_mapping() {
+        assert!(matches!(mac_switch_key(48), Some(SwitchKey::Tab)));
+        assert!(matches!(mac_switch_key(55), Some(SwitchKey::Meta(false))));
+        assert!(matches!(mac_switch_key(54), Some(SwitchKey::Meta(true))));
+        assert!(matches!(mac_switch_key(58), Some(SwitchKey::Alt(false))));
+        assert!(matches!(mac_switch_key(61), Some(SwitchKey::Alt(true))));
+        assert!(mac_switch_key(0).is_none());
+        assert!(mac_modifier_down(SwitchKey::Meta(false), 0x0010_0000));
+        assert!(!mac_modifier_down(SwitchKey::Meta(false), 0x0008_0000));
+        assert!(mac_modifier_down(SwitchKey::Alt(true), 0x0008_0000));
+        assert!(!mac_modifier_down(SwitchKey::Alt(true), 0));
     }
 
     #[cfg(target_os = "linux")]

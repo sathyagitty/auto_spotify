@@ -13,6 +13,7 @@
   const THEMES = {
     focus: { rgb: [74, 222, 128], band: [190, 255, 215], speed: 1 },
     power: { rgb: [245, 165, 36], band: [255, 218, 190], speed: 1 },
+    neutral: { rgb: [225, 232, 228], band: [245, 248, 246], speed: 1 },
     paused: { rgb: [110, 135, 120], band: [175, 190, 180], speed: 0.08 },
   };
   const cur = { rgb: [...THEMES.focus.rgb], band: [...THEMES.focus.band], speed: 1 };

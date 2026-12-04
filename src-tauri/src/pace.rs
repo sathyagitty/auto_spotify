@@ -109,6 +109,19 @@ impl PaceEngine {
         self.score
     }
 
+    /// Seconds left until a pending level change takes effect, or None when no change is pending.
+    pub fn hold_left(&self) -> Option<u32> {
+        (self.candidate != self.stable).then(|| HOLD_SECS.saturating_sub(self.pending_secs))
+    }
+
+    /// Average score at which the level next changes (ignoring the hold).
+    pub fn next_threshold(&self) -> f64 {
+        match self.stable {
+            Level::Focus => POWER_THRESHOLD / self.sensitivity,
+            Level::Power => (POWER_THRESHOLD - HYSTERESIS_MARGIN) / self.sensitivity,
+        }
+    }
+
     /// Call once per second with that second's counts; returns the stable level.
     pub fn tick(&mut self, keys: u32, clicks: u32, mouse_px: f64, switches: u32) -> Level {
         let mouse_px = if mouse_px.is_finite() { mouse_px } else { 0.0 };
@@ -409,5 +422,43 @@ mod tests {
             assert_eq!(e.tick(0, 0, 0.0, 0), Level::Power, "dropped early at {i}");
         }
         assert_eq!(e.tick(0, 0, 0.0, 0), Level::Focus);
+    }
+
+    #[test]
+    fn hold_left_none_then_counts_down() {
+        let mut e = PaceEngine::new(1.0);
+        assert_eq!(e.hold_left(), None);
+        e.tick(0, 0, 0.0, 0);
+        assert_eq!(e.hold_left(), None);
+        let mut prev = None;
+        for _ in 0..200 {
+            max_tick(&mut e);
+            if let Some(left) = e.hold_left() {
+                if let Some(p) = prev {
+                    assert_eq!(left, p - 1);
+                } else {
+                    assert_eq!(left, HOLD_SECS - 1);
+                }
+                prev = Some(left);
+            }
+        }
+        assert!(prev.is_some());
+        assert_eq!(e.level(), Level::Power);
+        assert_eq!(e.hold_left(), None);
+    }
+
+    #[test]
+    fn next_threshold_per_level_and_sensitivity() {
+        let mut e = PaceEngine::new(1.0);
+        assert_eq!(e.next_threshold(), POWER_THRESHOLD);
+        let mut e2 = PaceEngine::new(2.0);
+        assert_eq!(e2.next_threshold(), POWER_THRESHOLD / 2.0);
+        for _ in 0..300 {
+            max_tick(&mut e);
+            max_tick(&mut e2);
+        }
+        assert_eq!(e.level(), Level::Power);
+        assert_eq!(e.next_threshold(), POWER_THRESHOLD - HYSTERESIS_MARGIN);
+        assert_eq!(e2.next_threshold(), (POWER_THRESHOLD - HYSTERESIS_MARGIN) / 2.0);
     }
 }

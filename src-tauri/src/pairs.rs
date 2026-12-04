@@ -16,6 +16,8 @@ pub enum Target {
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Pair {
+    #[serde(default)]
+    pub name: String,
     pub apps: Vec<String>,
     pub target: Target,
 }
@@ -78,7 +80,7 @@ mod tests {
     use super::*;
 
     fn pair(apps: &[&str], target: Target) -> Pair {
-        Pair { apps: apps.iter().map(|s| s.to_string()).collect(), target }
+        Pair { name: "n".into(), apps: apps.iter().map(|s| s.to_string()).collect(), target }
     }
     fn run(apps: &[&str]) -> Vec<String> {
         apps.iter().map(|s| s.to_string()).collect()
@@ -141,7 +143,7 @@ mod tests {
     fn json_shape() {
         let p = pair(&["a"], Target::Playlist("x".into()));
         let v = serde_json::to_value(&p).unwrap();
-        assert_eq!(v, serde_json::json!({"apps":["a"],"target":{"kind":"playlist","id":"x"}}));
+        assert_eq!(v, serde_json::json!({"name":"n","apps":["a"],"target":{"kind":"playlist","id":"x"}}));
         let f = serde_json::to_value(Target::Focus).unwrap();
         assert_eq!(f, serde_json::json!({"kind":"focus"}));
         let back: Pair = serde_json::from_value(v).unwrap();
