@@ -61,7 +61,7 @@ Then log out and back in (or reboot). Touchpads aren't supported yet on Wayland.
 
 ## 4. Use it
 
-- **Home** shows your current mode, your pace score, and how long until the next switch.
+- **Home** shows your current mode, your pace score, and how long until the next switch. **Reset pace** clears the score and drops straight back to Focus.
 - **Settings → Playlists**: by default the app searches Spotify for a fitting playlist per mode (you can edit the search words). Use **or pick a playlist ›** to use one of your own. Your own playlists work best, because Spotify blocks apps from playing many of its editorial playlists.
 - **Settings → Pace**: **Sensitivity** sets how easily you reach Power mode. **Switch sensitivity** sets how much fast window switching (Cmd/Alt+Tab) counts. Start low (1) and raise it if it never switches.
 - **Pairs**: add a pair of apps → music. While those apps are running, the pair decides.

@@ -520,6 +520,10 @@ $("pause-btn").addEventListener("click", () =>
   invoke("set_paused", { paused: $("pause-btn").textContent === "Pause" })
 );
 
+$("reset-pace").addEventListener("click", () =>
+  invoke("reset_pace").catch((e) => setStatus(String(e)))
+);
+
 $("auth-btn").addEventListener("click", async () => {
   const btn = $("auth-btn");
   btn.disabled = true;

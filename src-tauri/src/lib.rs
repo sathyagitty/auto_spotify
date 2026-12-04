@@ -409,6 +409,11 @@ fn set_sensitivity(value: f64, state: State<'_, AppState>) -> Result<(), String>
 }
 
 #[tauri::command]
+fn reset_pace(state: State<'_, AppState>) {
+    state.engine.lock().unwrap().reset();
+}
+
+#[tauri::command]
 fn set_paused(paused: bool, app: AppHandle, state: State<'_, AppState>) {
     apply_paused(&app, &state, paused);
 }
@@ -722,7 +727,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            get_state, login, logout, list_playlists, set_mapping, set_query, set_client_id, set_feature, set_on_top, set_sensitivity, set_switch_sensitivity, set_paused,
+            get_state, login, logout, list_playlists, set_mapping, set_query, set_client_id, set_feature, set_on_top, set_sensitivity, set_switch_sensitivity, reset_pace, set_paused,
             running_apps, add_pair, set_pair_target, remove_pair, set_desktop_rule
         ])
         .run(tauri::generate_context!())

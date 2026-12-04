@@ -99,6 +99,20 @@ impl PaceEngine {
         self.switch_sensitivity = sanitize_switch_sensitivity(s);
     }
 
+    /// Drops back to Focus: clears the window, pending hold and burst state. Settings are kept.
+    pub fn reset(&mut self) {
+        self.ring = [0.0; WINDOW_SECS];
+        self.next = 0;
+        self.switch_ring = [0; BURST_WINDOW_SECS];
+        self.switch_next = 0;
+        self.burst_active = false;
+        self.burst_secs = 0;
+        self.stable = Level::Focus;
+        self.candidate = Level::Focus;
+        self.pending_secs = 0;
+        self.score = 0.0;
+    }
+
     /// Current stable level.
     pub fn level(&self) -> Level {
         self.stable
@@ -421,6 +435,21 @@ mod tests {
         for i in 0..(HOLD_SECS - 2) {
             assert_eq!(e.tick(0, 0, 0.0, 0), Level::Power, "dropped early at {i}");
         }
+        assert_eq!(e.tick(0, 0, 0.0, 0), Level::Focus);
+    }
+
+    #[test]
+    fn reset_drops_power_to_focus() {
+        let mut e = PaceEngine::new(2.0);
+        for _ in 0..300 {
+            max_tick(&mut e);
+        }
+        assert_eq!(e.level(), Level::Power);
+        e.reset();
+        assert_eq!(e.level(), Level::Focus);
+        assert_eq!(e.score(), 0.0);
+        assert_eq!(e.hold_left(), None);
+        assert_eq!(e.sensitivity, 2.0);
         assert_eq!(e.tick(0, 0, 0.0, 0), Level::Focus);
     }
 
