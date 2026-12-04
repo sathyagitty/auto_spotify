@@ -110,6 +110,7 @@ function parseTarget(v) {
 }
 
 function renderDesktops() {
+  $("exp-chip").hidden = $("exp-hint").hidden = !navigator.userAgent.includes("Mac");
   $("desktops-section").hidden = !desktop;
   $("tab-windows").hidden = !desktop;
   if (!desktop && !$("view-windows").hidden) showView("home");

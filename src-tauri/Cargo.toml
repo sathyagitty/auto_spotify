@@ -1,6 +1,6 @@
 [package]
 name = "auto-spotify"
-version = "0.1.0"
+version = "0.1.1"
 description = "Switches Spotify playlists to match your work pace"
 edition = "2024"
 
@@ -37,6 +37,8 @@ x11rb = { version = "0.14", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 macos-accessibility-client = "0.0.2"
+core-foundation = "0.10.1"
+libc = "0.2.191"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

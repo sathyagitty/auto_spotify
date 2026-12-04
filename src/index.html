@@ -52,10 +52,11 @@
       <div class="view" id="view-windows" hidden>
         <section id="desktops-section" class="glass" hidden>
           <div class="row head">
-            <span>Desktops</span>
+            <span>Desktops <span id="exp-chip" class="chip" hidden>Experimental</span></span>
             <label class="switch-label">On <input id="use-desktops" class="switch" type="checkbox" /></label>
           </div>
           <div class="body">
+            <p id="exp-hint" class="hint" hidden>macOS: uses private system calls, may break after a macOS update.</p>
             <p class="hint">Pick music per workspace. A desktop rule beats app pairs and pace.</p>
             <div id="desktops"></div>
           </div>

@@ -95,7 +95,106 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+mod imp {
+    //! Experimental: private CoreGraphics/SkyLight symbols resolved at runtime; any miss means "unsupported".
+    use core_foundation::array::{CFArray, CFArrayRef};
+    use core_foundation::base::{CFType, TCFType};
+    use core_foundation::dictionary::CFDictionary;
+    use core_foundation::number::CFNumber;
+    use core_foundation::string::CFString;
+    use std::ffi::{CStr, c_void};
+    use std::mem::transmute;
+
+    type MainConn = unsafe extern "C" fn() -> i32;
+    type ActiveSpace = unsafe extern "C" fn(i32) -> u64;
+    type DisplaySpaces = unsafe extern "C" fn(i32) -> CFArrayRef;
+    type Dict = CFDictionary<CFString, CFType>;
+
+    pub struct DesktopReader {
+        fns: Option<(MainConn, ActiveSpace, DisplaySpaces)>,
+    }
+
+    /// Looks up the first framework/prefix pair that exports all three functions.
+    fn resolve() -> Option<(MainConn, ActiveSpace, DisplaySpaces)> {
+        let libs: [(&CStr, &str); 2] = [
+            (c"/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", "SLS"),
+            (c"/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", "CGS"),
+        ];
+        for (path, prefix) in libs {
+            // SAFETY: dlopen with a valid NUL-terminated path; a null result is handled.
+            let h = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_LAZY) };
+            if h.is_null() {
+                continue;
+            }
+            let sym = |name: &str| {
+                let n = std::ffi::CString::new(format!("{prefix}{name}")).ok()?;
+                // SAFETY: `h` is a live handle and `n` is NUL-terminated; a null result is handled.
+                let p = unsafe { libc::dlsym(h, n.as_ptr()) };
+                (!p.is_null()).then_some(p)
+            };
+            if let (Some(a), Some(b), Some(c)) =
+                (sym("MainConnectionID"), sym("GetActiveSpace"), sym("CopyManagedDisplaySpaces"))
+            {
+                // SAFETY: these private functions have the documented-by-reverse-engineering
+                // signatures declared above (cid -> id, cid -> space id, cid -> owned CFArray).
+                return Some(unsafe {
+                    (transmute::<*mut c_void, MainConn>(a), transmute::<*mut c_void, ActiveSpace>(b), transmute::<*mut c_void, DisplaySpaces>(c))
+                });
+            }
+        }
+        None
+    }
+
+    fn int(d: &Dict, key: &str) -> Option<i64> {
+        d.find(&CFString::new(key))?.downcast::<CFNumber>()?.to_i64()
+    }
+
+    impl DesktopReader {
+        pub fn new() -> Self {
+            DesktopReader { fns: resolve() }
+        }
+
+        /// (current 0-based, count of normal desktops on the active display); None if unsupported,
+        /// on a fullscreen space, or if the active space is not found.
+        pub fn current(&mut self) -> Option<(u32, u32)> {
+            let (conn, active, spaces) = self.fns?;
+            // SAFETY: the resolved functions take/return plain integers; the array is owned
+            // (Copy rule), so wrapping it under the create rule releases it exactly once.
+            let (active, displays) = unsafe {
+                let cid = conn();
+                let raw = spaces(cid);
+                if raw.is_null() {
+                    return None;
+                }
+                (active(cid), CFArray::<Dict>::wrap_under_create_rule(raw))
+            };
+            let key = CFString::new("Spaces");
+            for display in displays.iter() {
+                let Some(list) = display.find(&key).and_then(|v| v.downcast::<CFArray>()) else { continue };
+                // SAFETY: the "Spaces" array holds dictionaries; retaining (Get rule) re-types the same array.
+                let list = unsafe { CFArray::<Dict>::wrap_under_get_rule(list.as_concrete_TypeRef()) };
+                let mut ids = Vec::new();
+                let mut found = None;
+                for space in list.iter() {
+                    let id = int(&space, "id64").or_else(|| int(&space, "ManagedSpaceID"))? as u64;
+                    if id == active {
+                        found = Some((ids.len(), int(&space, "type")?));
+                    }
+                    if int(&space, "type") == Some(0) {
+                        ids.push(id);
+                    }
+                }
+                if let Some((idx, kind)) = found {
+                    return (kind == 0).then_some((idx as u32, ids.len() as u32));
+                }
+            }
+            None
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod imp {
     pub struct DesktopReader;
 
